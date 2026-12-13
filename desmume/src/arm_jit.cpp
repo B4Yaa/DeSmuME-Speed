@@ -48,6 +48,7 @@
 #include "MMU.h"
 #include "MMU_timing.h"
 #include "arm_jit.h"
+#include "speed_jit_coverage.h"
 #include "bios.h"
 
 #define LOG_JIT_LEVEL 0
@@ -199,6 +200,25 @@ DS_ALIGN(4096) uintptr_t compiled_funcs[1<<26] = {0};
 #endif
 
 static u8 recompile_counts[(1<<26)/16];
+
+static SpeedJitCoverage speedJitCoverage;
+static u64 speedJitCompileCount = 0;
+
+u64 arm_jit_speed_compile_count() { return speedJitCompileCount; }
+
+bool arm_jit_speed_cheat_needs_reset(int proc, u32 addr, unsigned length)
+{
+#ifdef MAPPED_JIT_FUNCS
+	// Restrict this experiment to normal DS main RAM. Retain the old
+	// reset behavior for debug/DSi RAM layouts and DTCM overlays.
+	if (_MMU_MAIN_MEM_MASK != 0x003FFFFF ||
+	    (proc == ARMCPU_ARM9 && (addr & ~0x3FFFu) == MMU.DTCMRegion))
+		return true;
+	return speedJitCoverage.needsReset(addr, length);
+#else
+	return true;
+#endif
+}
 
 #ifdef HAVE_STATIC_CODE_BUFFER
 // On x86_64, allocate jitted code from a static buffer to ensure that it's within 2GB of .text
@@ -4088,6 +4108,8 @@ static u32 compile_basicblock()
 	
 	bb_thumb = cpu->CPSR.bits.T;
 	bb_opcodesize = bb_thumb ? 2 : 4;
+	const u32 speedInstructionSize = bb_opcodesize;
+	u32 speedCodeBytes = 0;
 
 	if (!JIT_MAPPED(start_adr & 0x0FFFFFFF, PROCNUM))
 	{
@@ -4123,6 +4145,7 @@ static u32 compile_basicblock()
 	for(u32 i=0, bEndBlock = 0; bEndBlock == 0; i++)
 	{
 		bb_adr = start_adr + (i * bb_opcodesize);
+		speedCodeBytes += speedInstructionSize;
 		if(bb_thumb)
 			opcode = _MMU_read16<PROCNUM, MMU_AT_CODE>(bb_adr);
 		else
@@ -4238,6 +4261,10 @@ static u32 compile_basicblock()
 	fflush(stderr);
 #endif
 	
+	// Mark after c.make(): allocation may itself have reset the cache.
+	// Keep coverage sticky until the next complete cache reset.
+	speedJitCoverage.mark(start_adr & ~(speedInstructionSize - 1), speedCodeBytes);
+	++speedJitCompileCount;
 	JIT_COMPILED_FUNC(start_adr, PROCNUM) = (uintptr_t)f;
 	return interpreted_cycles;
 }
@@ -4297,6 +4324,7 @@ void arm_jit_reset(bool enable, bool suppress_msg)
 		#undef JITFREE
 
 		memset(recompile_counts, 0, sizeof(recompile_counts));
+		speedJitCoverage.clear();
 		init_jit_mem();
 #else
 		for(int i=0; i<sizeof(recompile_counts)/8; i++)

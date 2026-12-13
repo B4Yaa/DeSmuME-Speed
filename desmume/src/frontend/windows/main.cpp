@@ -1331,7 +1331,12 @@ static void StepRunLoop_User()
 static void StepRunLoop_Throttle(bool allowSleep = true, int forceFrameSkip = -1)
 {
 	int skipRate = (forceFrameSkip < 0) ? frameskiprate : forceFrameSkip;
-	int ffSkipRate = (forceFrameSkip < 0) ? 9 : forceFrameSkip;
+	// Fast forward removes the throttle, not the user's rendering preference.
+	if(skipRate == 0)
+	{
+		mainLoopData.framestoskip = 0;
+		mainLoopData.skipnextframe = 0;
+	}
 
 	if(lastskiprate != skipRate)
 	{
@@ -1360,17 +1365,7 @@ static void StepRunLoop_Throttle(bool allowSleep = true, int forceFrameSkip = -1
 		NDS_SkipNextFrame();
 	}
 
-	if(FastForward)
-	{
-		if(mainLoopData.framesskipped < ffSkipRate)
-		{
-			mainLoopData.skipnextframe = 1;
-			mainLoopData.framestoskip = 1;
-		}
-		if (mainLoopData.framestoskip < 1)
-			mainLoopData.framestoskip += ffSkipRate;
-	}
-	else if((/*autoframeskipenab && frameskiprate ||*/ FrameLimit) && allowSleep)
+	if(!FastForward && FrameLimit && allowSleep)
 	{
 		SpeedThrottle();
 	}

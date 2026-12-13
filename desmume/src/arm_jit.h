@@ -28,6 +28,9 @@ typedef u32 (DESMUME_FASTCALL* ArmOpCompiled)();
 
 void arm_jit_reset(bool enable, bool suppress_msg = false);
 void arm_jit_close();
+// Experimental conservative external-write filter, Windows speed fork.
+bool arm_jit_speed_cheat_needs_reset(int proc, u32 addr, unsigned length);
+u64 arm_jit_speed_compile_count();
 void arm_jit_sync();
 template<int PROCNUM> u32 arm_jit_compile();
 

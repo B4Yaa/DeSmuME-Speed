@@ -1,0 +1,14 @@
+[
+  {
+    "old": "static const char *mode = std::getenv(\"DESMUME_SPEED_JIT_AR\");\n\tstatic const bool enabled = mode && (std::strcmp(mode, \"optimized\") == 0 || std::strcmp(mode, \"coalesced\") == 0);\n\treturn enabled;",
+    "new": "// Final universal x64 edition: optimized policy enabled without a launcher.\n\treturn true;"
+  },
+  {
+    "old": "static const char *mode = std::getenv(\"DESMUME_SPEED_JIT_AR\");\n\tstatic const bool enabled = mode && std::strcmp(mode, \"coalesced\") == 0;\n\treturn enabled;",
+    "new": "// Final universal x64 edition: validated conditional-write optimization.\n\treturn true;"
+  },
+  {
+    "old": "static const char *path = std::getenv(\"DESMUME_SPEED_JIT_AR_LOG\");\n\treturn path;",
+    "new": "// No diagnostic file I/O in the final daily-use build.\n\treturn NULL;"
+  }
+]
