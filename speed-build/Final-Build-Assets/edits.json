@@ -1,0 +1,82 @@
+[
+  {
+    "file": "arm_jit.h",
+    "old": "void arm_jit_close();",
+    "new": "void arm_jit_close();\n// Experimental conservative external-write filter, Windows speed fork.\nbool arm_jit_speed_cheat_needs_reset(int proc, u32 addr, unsigned length);\nu64 arm_jit_speed_compile_count();"
+  },
+  {
+    "file": "arm_jit.cpp",
+    "old": "#include \"arm_jit.h\"",
+    "new": "#include \"arm_jit.h\"\n#include \"speed_jit_coverage.h\""
+  },
+  {
+    "file": "arm_jit.cpp",
+    "old": "static u8 recompile_counts[(1<<26)/16];",
+    "new": "static u8 recompile_counts[(1<<26)/16];\n\nstatic SpeedJitCoverage speedJitCoverage;\nstatic u64 speedJitCompileCount = 0;\n\nu64 arm_jit_speed_compile_count() { return speedJitCompileCount; }\n\nbool arm_jit_speed_cheat_needs_reset(int proc, u32 addr, unsigned length)\n{\n#ifdef MAPPED_JIT_FUNCS\n\t// Restrict this experiment to normal DS main RAM. Retain the old\n\t// reset behavior for debug/DSi RAM layouts and DTCM overlays.\n\tif (_MMU_MAIN_MEM_MASK != 0x003FFFFF ||\n\t    (proc == ARMCPU_ARM9 && (addr & ~0x3FFFu) == MMU.DTCMRegion))\n\t\treturn true;\n\treturn speedJitCoverage.needsReset(addr, length);\n#else\n\treturn true;\n#endif\n}"
+  },
+  {
+    "file": "arm_jit.cpp",
+    "old": "\tbb_opcodesize = bb_thumb ? 2 : 4;",
+    "new": "\tbb_opcodesize = bb_thumb ? 2 : 4;\n\tconst u32 speedInstructionSize = bb_opcodesize;\n\tu32 speedCodeBytes = 0;"
+  },
+  {
+    "file": "arm_jit.cpp",
+    "old": "\t\tbb_adr = start_adr + (i * bb_opcodesize);",
+    "new": "\t\tbb_adr = start_adr + (i * bb_opcodesize);\n\t\tspeedCodeBytes += speedInstructionSize;"
+  },
+  {
+    "file": "arm_jit.cpp",
+    "old": "\tJIT_COMPILED_FUNC(start_adr, PROCNUM) = (uintptr_t)f;",
+    "new": "\t// Mark after c.make(): allocation may itself have reset the cache.\n\t// Keep coverage sticky until the next complete cache reset.\n\tspeedJitCoverage.mark(start_adr & ~(speedInstructionSize - 1), speedCodeBytes);\n\t++speedJitCompileCount;\n\tJIT_COMPILED_FUNC(start_adr, PROCNUM) = (uintptr_t)f;"
+  },
+  {
+    "file": "arm_jit.cpp",
+    "old": "\t\tmemset(recompile_counts, 0, sizeof(recompile_counts));\n\t\tinit_jit_mem();",
+    "new": "\t\tmemset(recompile_counts, 0, sizeof(recompile_counts));\n\t\tspeedJitCoverage.clear();\n\t\tinit_jit_mem();"
+  },
+  {
+    "file": "cheatSystem.cpp",
+    "old": "#include \"emufile.h\"",
+    "new": "#include \"emufile.h\"\n#ifdef HAVE_JIT\n#include \"arm_jit.h\"\n#include <chrono>\n#include <cstdlib>\n#include <cstring>\n#endif"
+  },
+  {
+    "file": "cheatSystem.cpp",
+    "old": "static bool cheatsResetJit = false;",
+    "new": "static bool cheatsResetJit = false;\n\n#ifdef HAVE_JIT\n// A/B experiment: stock policy is the default. Enable only via launcher.\nstatic bool speedJitAROptimized()\n{\n\tstatic const char *mode = std::getenv(\"DESMUME_SPEED_JIT_AR\");\n\tstatic const bool enabled = mode && std::strcmp(mode, \"optimized\") == 0;\n\treturn enabled;\n}\nstatic const char *speedJitARLog()\n{\n\tstatic const char *path = std::getenv(\"DESMUME_SPEED_JIT_AR_LOG\");\n\treturn path;\n}\nstruct SpeedJitARStats {\n\tu64 changedWrites, avoidedRequests, resetRequests, fullResets, calls;\n\tdouble resetMs;\n\tu64 previousCompiles;\n\tstd::chrono::steady_clock::time_point started;\n\tSpeedJitARStats() : changedWrites(0), avoidedRequests(0), resetRequests(0),\n\t\tfullResets(0), calls(0), resetMs(0), previousCompiles(0),\n\t\tstarted(std::chrono::steady_clock::now()) {}\n};\nstatic SpeedJitARStats speedARStats;\nstatic void speedJitARReport()\n{\n\tconst char *path = speedJitARLog();\n\tif (!path || !*path) return;\n\tif (++speedARStats.calls < 120) return;\n\tconst auto now = std::chrono::steady_clock::now();\n\tconst double elapsed = std::chrono::duration<double, std::milli>(now - speedARStats.started).count();\n\tconst u64 compiles = arm_jit_speed_compile_count();\n\tFILE *out = fopen(path, \"a\");\n\tif (out) {\n\t\tfprintf(out, \"mode=%s jit=%d block=%u elapsed_ms=%.1f changed_writes=%llu avoided_requests=%llu reset_requests=%llu full_resets=%llu reset_ms=%.1f compiled_blocks=%llu\\n\",\n\t\t\tspeedJitAROptimized() ? \"optimized\" : \"baseline\", (int)CommonSettings.use_jit,\n\t\t\t(unsigned)CommonSettings.jit_max_block_size, elapsed,\n\t\t\t(unsigned long long)speedARStats.changedWrites, (unsigned long long)speedARStats.avoidedRequests,\n\t\t\t(unsigned long long)speedARStats.resetRequests, (unsigned long long)speedARStats.fullResets,\n\t\t\tspeedARStats.resetMs, (unsigned long long)(compiles - speedARStats.previousCompiles));\n\t\tfclose(out);\n\t}\n\tspeedARStats.changedWrites = speedARStats.avoidedRequests = speedARStats.resetRequests = 0;\n\tspeedARStats.fullResets = speedARStats.calls = 0;\n\tspeedARStats.resetMs = 0;\n\tspeedARStats.previousCompiles = compiles;\n\tspeedARStats.started = now;\n}\n#endif"
+  },
+  {
+    "file": "cheatSystem.cpp",
+    "old": "\treturn MMU_WriteFromExternal<u32, LENGTH>(targetProc, targetAddress, newValue);",
+    "new": "\tconst bool originalReset = MMU_WriteFromExternal<u32, LENGTH>(targetProc, targetAddress, newValue);\n#ifdef HAVE_JIT\n\tif (originalReset && CommonSettings.use_jit) {\n\t\tconst bool needsReset = !speedJitAROptimized() ||\n\t\t\tarm_jit_speed_cheat_needs_reset(targetProc, targetAddress, (unsigned)LENGTH);\n\t\tif (speedJitARLog()) {\n\t\t\t++speedARStats.changedWrites;\n\t\t\tif (needsReset) ++speedARStats.resetRequests;\n\t\t\telse ++speedARStats.avoidedRequests;\n\t\t}\n\t\treturn needsReset;\n\t}\n#endif\n\treturn originalReset;"
+  },
+  {
+    "file": "cheatSystem.cpp",
+    "old": "shouldResetJit = CHEATS::DirectWrite<4>(st.proc, addr, tmp);",
+    "new": "shouldResetJit |= CHEATS::DirectWrite<4>(st.proc, addr, tmp);"
+  },
+  {
+    "file": "cheatSystem.cpp",
+    "old": "shouldResetJit = CHEATS::DirectWrite<1>(st.proc, addr, tmp);",
+    "new": "shouldResetJit |= CHEATS::DirectWrite<1>(st.proc, addr, tmp);"
+  },
+  {
+    "file": "cheatSystem.cpp",
+    "old": "shouldResetJit = CHEATS::DirectWrite<4>(st.proc, operand, tmp);",
+    "new": "shouldResetJit |= CHEATS::DirectWrite<4>(st.proc, operand, tmp);"
+  },
+  {
+    "file": "cheatSystem.cpp",
+    "old": "shouldResetJit = CHEATS::DirectWrite<1>(st.proc, operand, tmp);",
+    "new": "shouldResetJit |= CHEATS::DirectWrite<1>(st.proc, operand, tmp);"
+  },
+  {
+    "file": "cheatSystem.cpp",
+    "old": "\t\t\tarm_jit_reset(true, true);",
+    "new": "\t\t\tif (speedJitARLog()) {\n\t\t\t\tconst auto before = std::chrono::steady_clock::now();\n\t\t\t\tarm_jit_reset(true, true);\n\t\t\t\tspeedARStats.resetMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - before).count();\n\t\t\t\t++speedARStats.fullResets;\n\t\t\t} else {\n\t\t\t\tarm_jit_reset(true, true);\n\t\t\t}"
+  },
+  {
+    "file": "cheatSystem.cpp",
+    "old": "\t\tdidJitReset = true;\n\t}\n#endif",
+    "new": "\t\tdidJitReset = true;\n\t}\n\tspeedJitARReport();\n#endif"
+  }
+]

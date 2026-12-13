@@ -1,0 +1,42 @@
+[
+  {
+    "old": "#include \"arm_jit.h\"",
+    "new": "#include \"arm_jit.h\"\n#include \"speed_ar_coalesce.h\"\n#ifdef HAVE_LUA\n#include \"lua-engine.h\"\n#endif"
+  },
+  {
+    "old": "static const bool enabled = mode && std::strcmp(mode, \"optimized\") == 0;",
+    "new": "static const bool enabled = mode && (std::strcmp(mode, \"optimized\") == 0 || std::strcmp(mode, \"coalesced\") == 0);"
+  },
+  {
+    "old": "static const char *speedJitARLog()",
+    "new": "static bool speedJitARCoalesced()\n{\n\tstatic const char *mode = std::getenv(\"DESMUME_SPEED_JIT_AR\");\n\tstatic const bool enabled = mode && std::strcmp(mode, \"coalesced\") == 0;\n\treturn enabled;\n}\nstatic const char *speedJitARLog()"
+  },
+  {
+    "old": "u64 changedWrites, avoidedRequests, resetRequests, fullResets, calls;",
+    "new": "u64 changedWrites, avoidedRequests, resetRequests, fullResets, calls;\n\tu64 matchedPasses, guardFailures, intermediateWritesSkipped;"
+  },
+  {
+    "old": "fullResets(0), calls(0), resetMs(0), previousCompiles(0),",
+    "new": "fullResets(0), calls(0), matchedPasses(0), guardFailures(0), intermediateWritesSkipped(0), resetMs(0), previousCompiles(0),"
+  },
+  {
+    "old": "reset_ms=%.1f compiled_blocks=%llu\\n\",",
+    "new": "reset_ms=%.1f compiled_blocks=%llu matched_passes=%llu guard_failures=%llu intermediate_writes_skipped=%llu\\n\","
+  },
+  {
+    "old": "speedJitAROptimized() ? \"optimized\" : \"baseline\",",
+    "new": "speedJitARCoalesced() ? \"coalesced\" : (speedJitAROptimized() ? \"optimized\" : \"baseline\"),"
+  },
+  {
+    "old": "speedARStats.resetMs, (unsigned long long)(compiles - speedARStats.previousCompiles));",
+    "new": "speedARStats.resetMs, (unsigned long long)(compiles - speedARStats.previousCompiles),\n\t\t\t(unsigned long long)speedARStats.matchedPasses,\n\t\t\t(unsigned long long)speedARStats.guardFailures,\n\t\t\t(unsigned long long)speedARStats.intermediateWritesSkipped);"
+  },
+  {
+    "old": "speedARStats.fullResets = speedARStats.calls = 0;",
+    "new": "speedARStats.fullResets = speedARStats.calls = 0;\n\tspeedARStats.matchedPasses = speedARStats.guardFailures = speedARStats.intermediateWritesSkipped = 0;"
+  },
+  {
+    "old": "bool CHEATS::ARparser(const CHEATS_LIST &theList)\n{",
+    "new": "bool CHEATS::ARparser(const CHEATS_LIST &theList)\n{\n#if defined(HAVE_JIT) && defined(MAPPED_JIT_FUNCS) && !defined(TARGET_INTERFACE) && !defined(DEVELOPER)\n\t// Only recognize a complete, straight-line five-command pattern:\n\t// RAM guard, default halfword write, KEYINPUT condition, same-address\n\t// alternate halfword write, full terminator. All other codes go through\n\t// the original parser. No write can be observed by emulated CPUs inside\n\t// this synchronous VBlank callback. Disable when debug/Lua observers exist.\n\tif (CommonSettings.use_jit && speedJitARCoalesced() &&\n\t    _MMU_MAIN_MEM_MASK == 0x003FFFFF &&\n\t    memReadBreakPoints.empty() && memWriteBreakPoints.empty()\n#ifdef HAVE_LUA\n\t    && !AnyLuaActive()\n#endif\n\t   )\n\t{\n\t\tSpeedARConditionalWrite pattern;\n\t\tif (pattern.match(theList.code, theList.num)) {\n\t\t\t++speedARStats.matchedPasses;\n\t\t\tif (_MMU_read32(ARMCPU_ARM7, MMU_AT_DEBUG, pattern.guard) != pattern.expected) {\n\t\t\t\t++speedARStats.guardFailures;\n\t\t\t\treturn false;\n\t\t\t}\n\t\t\tconst u16 keys = _MMU_read16(ARMCPU_ARM7, MMU_AT_DEBUG, 0x04000130);\n\t\t\tif (pattern.keyMatches(keys)) ++speedARStats.intermediateWritesSkipped;\n\t\t\t// Use the original write API. A real opcode change still uses the\n\t\t\t// Phase2A coverage policy, including its full-cache reset fallback.\n\t\t\treturn CHEATS::DirectWrite<2>(ARMCPU_ARM7, pattern.target, pattern.finalValue(keys));\n\t\t}\n\t}\n#endif"
+  }
+]

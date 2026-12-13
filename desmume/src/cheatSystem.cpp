@@ -23,6 +23,16 @@
 #include "MMU.h"
 #include "debug.h"
 #include "emufile.h"
+#ifdef HAVE_JIT
+#include "arm_jit.h"
+#include "speed_ar_coalesce.h"
+#ifdef HAVE_LUA
+#include "lua-engine.h"
+#endif
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#endif
 
 #ifndef _MSC_VER 
 #include <stdint.h>
@@ -34,6 +44,64 @@ CHEATS *cheats = NULL;
 CHEATSEARCH *cheatSearch = NULL;
 
 static bool cheatsResetJit = false;
+
+#ifdef HAVE_JIT
+// A/B experiment: stock policy is the default. Enable only via launcher.
+static bool speedJitAROptimized()
+{
+	// Final Zen 4 edition: optimized policy enabled without a launcher.
+	return true;
+}
+static bool speedJitARCoalesced()
+{
+	// Final Zen 4 edition: validated conditional-write optimization.
+	return true;
+}
+static const char *speedJitARLog()
+{
+	// No diagnostic file I/O in the final daily-use build.
+	return NULL;
+}
+struct SpeedJitARStats {
+	u64 changedWrites, avoidedRequests, resetRequests, fullResets, calls;
+	u64 matchedPasses, guardFailures, intermediateWritesSkipped;
+	double resetMs;
+	u64 previousCompiles;
+	std::chrono::steady_clock::time_point started;
+	SpeedJitARStats() : changedWrites(0), avoidedRequests(0), resetRequests(0),
+		fullResets(0), calls(0), matchedPasses(0), guardFailures(0), intermediateWritesSkipped(0), resetMs(0), previousCompiles(0),
+		started(std::chrono::steady_clock::now()) {}
+};
+static SpeedJitARStats speedARStats;
+static void speedJitARReport()
+{
+	const char *path = speedJitARLog();
+	if (!path || !*path) return;
+	if (++speedARStats.calls < 120) return;
+	const auto now = std::chrono::steady_clock::now();
+	const double elapsed = std::chrono::duration<double, std::milli>(now - speedARStats.started).count();
+	const u64 compiles = arm_jit_speed_compile_count();
+	FILE *out = fopen(path, "a");
+	if (out) {
+		fprintf(out, "mode=%s jit=%d block=%u elapsed_ms=%.1f changed_writes=%llu avoided_requests=%llu reset_requests=%llu full_resets=%llu reset_ms=%.1f compiled_blocks=%llu matched_passes=%llu guard_failures=%llu intermediate_writes_skipped=%llu\n",
+			speedJitARCoalesced() ? "coalesced" : (speedJitAROptimized() ? "optimized" : "baseline"), (int)CommonSettings.use_jit,
+			(unsigned)CommonSettings.jit_max_block_size, elapsed,
+			(unsigned long long)speedARStats.changedWrites, (unsigned long long)speedARStats.avoidedRequests,
+			(unsigned long long)speedARStats.resetRequests, (unsigned long long)speedARStats.fullResets,
+			speedARStats.resetMs, (unsigned long long)(compiles - speedARStats.previousCompiles),
+			(unsigned long long)speedARStats.matchedPasses,
+			(unsigned long long)speedARStats.guardFailures,
+			(unsigned long long)speedARStats.intermediateWritesSkipped);
+		fclose(out);
+	}
+	speedARStats.changedWrites = speedARStats.avoidedRequests = speedARStats.resetRequests = 0;
+	speedARStats.fullResets = speedARStats.calls = 0;
+	speedARStats.matchedPasses = speedARStats.guardFailures = speedARStats.intermediateWritesSkipped = 0;
+	speedARStats.resetMs = 0;
+	speedARStats.previousCompiles = compiles;
+	speedARStats.started = now;
+}
+#endif
 
 void CHEATS::clear()
 {
@@ -146,7 +214,20 @@ bool CHEATS::move(size_t srcPos, size_t dstPos)
 template <size_t LENGTH>
 bool CHEATS::DirectWrite(const int targetProc, const u32 targetAddress, u32 newValue)
 {
-	return MMU_WriteFromExternal<u32, LENGTH>(targetProc, targetAddress, newValue);
+	const bool originalReset = MMU_WriteFromExternal<u32, LENGTH>(targetProc, targetAddress, newValue);
+#ifdef HAVE_JIT
+	if (originalReset && CommonSettings.use_jit) {
+		const bool needsReset = !speedJitAROptimized() ||
+			arm_jit_speed_cheat_needs_reset(targetProc, targetAddress, (unsigned)LENGTH);
+		if (speedJitARLog()) {
+			++speedARStats.changedWrites;
+			if (needsReset) ++speedARStats.resetRequests;
+			else ++speedARStats.avoidedRequests;
+		}
+		return needsReset;
+	}
+#endif
+	return originalReset;
 }
 
 template bool CHEATS::DirectWrite<1>(const int targetProc, const u32 targetAddress, u32 newValue);
@@ -172,6 +253,35 @@ bool CHEATS::DirectWrite(const size_t newValueLength, const int targetProc, cons
 
 bool CHEATS::ARparser(const CHEATS_LIST &theList)
 {
+#if defined(HAVE_JIT) && defined(MAPPED_JIT_FUNCS) && !defined(TARGET_INTERFACE) && !defined(DEVELOPER)
+	// Only recognize a complete, straight-line five-command pattern:
+	// RAM guard, default halfword write, KEYINPUT condition, same-address
+	// alternate halfword write, full terminator. All other codes go through
+	// the original parser. No write can be observed by emulated CPUs inside
+	// this synchronous VBlank callback. Disable when debug/Lua observers exist.
+	if (CommonSettings.use_jit && speedJitARCoalesced() &&
+	    _MMU_MAIN_MEM_MASK == 0x003FFFFF &&
+	    memReadBreakPoints.empty() && memWriteBreakPoints.empty()
+#ifdef HAVE_LUA
+	    && !AnyLuaActive()
+#endif
+	   )
+	{
+		SpeedARConditionalWrite pattern;
+		if (pattern.match(theList.code, theList.num)) {
+			++speedARStats.matchedPasses;
+			if (_MMU_read32(ARMCPU_ARM7, MMU_AT_DEBUG, pattern.guard) != pattern.expected) {
+				++speedARStats.guardFailures;
+				return false;
+			}
+			const u16 keys = _MMU_read16(ARMCPU_ARM7, MMU_AT_DEBUG, 0x04000130);
+			if (pattern.keyMatches(keys)) ++speedARStats.intermediateWritesSkipped;
+			// Use the original write API. A real opcode change still uses the
+			// Phase2A coverage policy, including its full-cache reset fallback.
+			return CHEATS::DirectWrite<2>(ARMCPU_ARM7, pattern.target, pattern.finalValue(keys));
+		}
+	}
+#endif
 	//primary organizational source (seems to be referenced by cheaters the most) - http://doc.kodewerx.org/hacking_nds.html
 	//secondary clarification and details (for programmers) - http://problemkaputt.de/gbatek.htm#dscartcheatactionreplayds
 	//more here: http://www.kodewerx.org/forum/viewtopic.php?t=98
@@ -625,7 +735,7 @@ bool CHEATS::ARparser(const CHEATS_LIST &theList)
 					u32 tmp = theList.code[i][t];
 					if (t == 1) i++;
 					t ^= 1;
-					shouldResetJit = CHEATS::DirectWrite<4>(st.proc, addr, tmp);
+					shouldResetJit |= CHEATS::DirectWrite<4>(st.proc, addr, tmp);
 					addr += 4;
 					y -= 4;
 				}
@@ -633,7 +743,7 @@ bool CHEATS::ARparser(const CHEATS_LIST &theList)
 				{
 					if (i == theList.num) break; //if we erroneously went off the end, bail
 					u32 tmp = theList.code[i][t]>>b;
-					shouldResetJit = CHEATS::DirectWrite<1>(st.proc, addr, tmp);
+					shouldResetJit |= CHEATS::DirectWrite<1>(st.proc, addr, tmp);
 					addr += 1;
 					y -= 1;
 					b += 4;
@@ -659,7 +769,7 @@ bool CHEATS::ARparser(const CHEATS_LIST &theList)
 			{
 				if (i == theList.num) break; //if we erroneously went off the end, bail
 				u32 tmp = _MMU_read32(st.proc,MMU_AT_DEBUG,addr);
-				shouldResetJit = CHEATS::DirectWrite<4>(st.proc, operand, tmp);
+				shouldResetJit |= CHEATS::DirectWrite<4>(st.proc, operand, tmp);
 				addr += 4;
 				operand += 4;
 				y -= 4;
@@ -668,7 +778,7 @@ bool CHEATS::ARparser(const CHEATS_LIST &theList)
 			{
 				if (i == theList.num) break; //if we erroneously went off the end, bail
 				u8 tmp = _MMU_read08(st.proc,MMU_AT_DEBUG,addr);
-				shouldResetJit = CHEATS::DirectWrite<1>(st.proc, operand, tmp);
+				shouldResetJit |= CHEATS::DirectWrite<1>(st.proc, operand, tmp);
 				addr += 1;
 				operand += 1;
 				y -= 1;
@@ -1206,12 +1316,20 @@ bool CHEATS::ResetJitIfNeeded()
 		if (CommonSettings.use_jit)
 		{
 			printf("Cheat code operation potentially not compatible with JIT operations. Resetting JIT...\n");
-			arm_jit_reset(true, true);
+			if (speedJitARLog()) {
+				const auto before = std::chrono::steady_clock::now();
+				arm_jit_reset(true, true);
+				speedARStats.resetMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - before).count();
+				++speedARStats.fullResets;
+			} else {
+				arm_jit_reset(true, true);
+			}
 		}
 		
 		cheatsResetJit = false;
 		didJitReset = true;
 	}
+	speedJitARReport();
 #endif
 	
 	return didJitReset;

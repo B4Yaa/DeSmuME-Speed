@@ -38,9 +38,16 @@ static u64 tmethod,tfreq,afsfreq;
 static const u64 core_desiredfps = 3920763; //59.8261
 static u64 desiredfps = core_desiredfps;
 static float desiredspf = 65536.0f / core_desiredfps;
-static int desiredFpsScalerIndex = GetPrivateProfileInt("Video","FPS Scaler Index", 5, IniName);
-static u64 desiredFpsScalers [] = {
-	1024,
+// Preserve the original ladder and add six faster targets.
+static const int addedSpeedSteps = 6;
+static const u64 desiredFpsScalers [] = {
+	4096, // 1600%
+	3072, // 1200%
+	2560, // 1000%
+	2048, // 800%
+	1536, // 600%
+	1280, // 500%
+	1024, // 400%
 	512, // 200%
 	448, // 175%
 	384, // 150%
@@ -54,30 +61,45 @@ static u64 desiredFpsScalers [] = {
 	32,
 	16,
 };
+static const int speedStepCount = sizeof(desiredFpsScalers)/sizeof(desiredFpsScalers[0]);
+static int desiredFpsScalerIndex = 5 + addedSpeedSteps;
 
-void IncreaseSpeed(void) {
-
-	if(desiredFpsScalerIndex)
-		desiredFpsScalerIndex--;
-	u64 desiredFpsScaler = desiredFpsScalers[desiredFpsScalerIndex];
-	desiredfps = core_desiredfps * desiredFpsScaler / 256;
+static void ApplySpeedIndex(int index)
+{
+	if(index < 0 || index >= speedStepCount)
+		index = 5 + addedSpeedSteps;
+	desiredFpsScalerIndex = index;
+	desiredfps = core_desiredfps * desiredFpsScalers[index] / 256;
 	desiredspf = 65536.0f / desiredfps;
-	printf("Throttle fps scaling increased to: %f\n",desiredFpsScaler/256.0);
-	driver->AddLine("Target FPS up to %2.04f",desiredFpsScaler/256.0);
-	WritePrivateProfileInt("Video","FPS Scaler Index", desiredFpsScalerIndex, IniName);
 }
 
-void DecreaseSpeed(void) {
-
-	if(desiredFpsScalerIndex != sizeof(desiredFpsScalers)/sizeof(desiredFpsScalers[0]) - 1)
-		desiredFpsScalerIndex++;
-	u64 desiredFpsScaler = desiredFpsScalers[desiredFpsScalerIndex];
-	desiredfps = core_desiredfps * desiredFpsScaler / 256;
-	desiredspf = 65536.0f / desiredfps;
-	printf("Throttle fps scaling decreased to: %f\n",desiredFpsScaler/256.0);
-	driver->AddLine("Target FPS down to %2.04f",desiredFpsScaler/256.0);
-	WritePrivateProfileInt("Video","FPS Scaler Index", desiredFpsScalerIndex, IniName);
+static void LoadSpeedIndex()
+{
+	// Separate key: old executables can still interpret their own settings.
+	int index = (int)GetPrivateProfileInt("Video", "Extended FPS Scaler Index", -1, IniName);
+	if(index == -1)
+	{
+		int legacy = (int)GetPrivateProfileInt("Video", "FPS Scaler Index", 5, IniName);
+		if(legacy < 0 || legacy >= speedStepCount - addedSpeedSteps)
+			legacy = 5;
+		index = legacy + addedSpeedSteps;
+	}
+	ApplySpeedIndex(index);
 }
+
+static void SetSpeedIndex(int index)
+{
+	if(index < 0 || index >= speedStepCount || index == desiredFpsScalerIndex)
+		return;
+	ApplySpeedIndex(index);
+	double multiplier = desiredFpsScalers[index]/256.0;
+	printf("Throttle target: %gx\n", multiplier);
+	driver->AddLine("Target speed: %gx", multiplier);
+	WritePrivateProfileInt("Video", "Extended FPS Scaler Index", index, IniName);
+}
+
+void IncreaseSpeed(void) { SetSpeedIndex(desiredFpsScalerIndex - 1); }
+void DecreaseSpeed(void) { SetSpeedIndex(desiredFpsScalerIndex + 1); }
 
 static u64 GetCurTime(void)
 {
@@ -102,6 +124,7 @@ void InitSpeedThrottle(void)
 		afsfreq=1000;
 	tfreq = afsfreq << 16;
 
+	LoadSpeedIndex();
 	AutoFrameSkip_IgnorePreviousDelay();
 }
 

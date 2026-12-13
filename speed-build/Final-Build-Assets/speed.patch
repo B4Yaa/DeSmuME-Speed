@@ -1,0 +1,122 @@
+diff --git a/desmume/src/frontend/windows/throttle.cpp b/desmume/src/frontend/windows/throttle.cpp
+--- a/desmume/src/frontend/windows/throttle.cpp
++++ b/desmume/src/frontend/windows/throttle.cpp
+@@ -41,40 +41,62 @@
+-static int desiredFpsScalerIndex = GetPrivateProfileInt("Video","FPS Scaler Index", 5, IniName);
+-static u64 desiredFpsScalers [] = {
+-	1024,
++// Preserve the original ladder and add six faster targets.
++static const int addedSpeedSteps = 6;
++static const u64 desiredFpsScalers [] = {
++	4096, // 1600%
++	3072, // 1200%
++	2560, // 1000%
++	2048, // 800%
++	1536, // 600%
++	1280, // 500%
++	1024, // 400%
+ 	512, // 200%
+ 	448, // 175%
+ 	384, // 150%
+ 	320, // 125%
+ 	256, // 100%
+ 	192,
+ 	128, // 50%
+ 	96,
+ 	64, // 25%
+ 	42,
+ 	32,
+ 	16,
+ };
++static const int speedStepCount = sizeof(desiredFpsScalers)/sizeof(desiredFpsScalers[0]);
++static int desiredFpsScalerIndex = 5 + addedSpeedSteps;
+ 
+-void IncreaseSpeed(void) {
+-
+-	if(desiredFpsScalerIndex)
+-		desiredFpsScalerIndex--;
+-	u64 desiredFpsScaler = desiredFpsScalers[desiredFpsScalerIndex];
+-	desiredfps = core_desiredfps * desiredFpsScaler / 256;
++static void ApplySpeedIndex(int index)
++{
++	if(index < 0 || index >= speedStepCount)
++		index = 5 + addedSpeedSteps;
++	desiredFpsScalerIndex = index;
++	desiredfps = core_desiredfps * desiredFpsScalers[index] / 256;
+ 	desiredspf = 65536.0f / desiredfps;
+-	printf("Throttle fps scaling increased to: %f\n",desiredFpsScaler/256.0);
+-	driver->AddLine("Target FPS up to %2.04f",desiredFpsScaler/256.0);
+-	WritePrivateProfileInt("Video","FPS Scaler Index", desiredFpsScalerIndex, IniName);
+ }
+ 
+-void DecreaseSpeed(void) {
++static void LoadSpeedIndex()
++{
++	// Separate key: old executables can still interpret their own settings.
++	int index = (int)GetPrivateProfileInt("Video", "Extended FPS Scaler Index", -1, IniName);
++	if(index == -1)
++	{
++		int legacy = (int)GetPrivateProfileInt("Video", "FPS Scaler Index", 5, IniName);
++		if(legacy < 0 || legacy >= speedStepCount - addedSpeedSteps)
++			legacy = 5;
++		index = legacy + addedSpeedSteps;
++	}
++	ApplySpeedIndex(index);
++}
+ 
+-	if(desiredFpsScalerIndex != sizeof(desiredFpsScalers)/sizeof(desiredFpsScalers[0]) - 1)
+-		desiredFpsScalerIndex++;
+-	u64 desiredFpsScaler = desiredFpsScalers[desiredFpsScalerIndex];
+-	desiredfps = core_desiredfps * desiredFpsScaler / 256;
+-	desiredspf = 65536.0f / desiredfps;
+-	printf("Throttle fps scaling decreased to: %f\n",desiredFpsScaler/256.0);
+-	driver->AddLine("Target FPS down to %2.04f",desiredFpsScaler/256.0);
+-	WritePrivateProfileInt("Video","FPS Scaler Index", desiredFpsScalerIndex, IniName);
++static void SetSpeedIndex(int index)
++{
++	if(index < 0 || index >= speedStepCount || index == desiredFpsScalerIndex)
++		return;
++	ApplySpeedIndex(index);
++	double multiplier = desiredFpsScalers[index]/256.0;
++	printf("Throttle target: %gx\n", multiplier);
++	driver->AddLine("Target speed: %gx", multiplier);
++	WritePrivateProfileInt("Video", "Extended FPS Scaler Index", index, IniName);
+ }
++
++void IncreaseSpeed(void) { SetSpeedIndex(desiredFpsScalerIndex - 1); }
++void DecreaseSpeed(void) { SetSpeedIndex(desiredFpsScalerIndex + 1); }
+@@ -103,3 +125,4 @@
+ 	tfreq = afsfreq << 16;
+ 
++	LoadSpeedIndex();
+ 	AutoFrameSkip_IgnorePreviousDelay();
+diff --git a/desmume/src/frontend/windows/main.cpp b/desmume/src/frontend/windows/main.cpp
+--- a/desmume/src/frontend/windows/main.cpp
++++ b/desmume/src/frontend/windows/main.cpp
+@@ -1333,4 +1333,9 @@
+ 	int skipRate = (forceFrameSkip < 0) ? frameskiprate : forceFrameSkip;
+-	int ffSkipRate = (forceFrameSkip < 0) ? 9 : forceFrameSkip;
++	// Fast forward removes the throttle, not the user's rendering preference.
++	if(skipRate == 0)
++	{
++		mainLoopData.framestoskip = 0;
++		mainLoopData.skipnextframe = 0;
++	}
+ 
+ 	if(lastskiprate != skipRate)
+@@ -1363,14 +1368,4 @@
+-	if(FastForward)
+-	{
+-		if(mainLoopData.framesskipped < ffSkipRate)
+-		{
+-			mainLoopData.skipnextframe = 1;
+-			mainLoopData.framestoskip = 1;
+-		}
+-		if (mainLoopData.framestoskip < 1)
+-			mainLoopData.framestoskip += ffSkipRate;
+-	}
+-	else if((/*autoframeskipenab && frameskiprate ||*/ FrameLimit) && allowSleep)
++	if(!FastForward && FrameLimit && allowSleep)
+ 	{
+ 		SpeedThrottle();
+ 	}
