@@ -25,6 +25,12 @@
 #include "emufile.h"
 #ifdef HAVE_JIT
 #include "arm_jit.h"
+#endif
+
+// The speed fork coverage tracker is implemented by the x86/x64 JIT only.
+// Other JIT backends must retain the original external-write reset policy.
+#if defined(HAVE_JIT) && (defined(__i386__) || defined(__x86_64__) || defined(_M_IX86) || defined(_M_X64))
+#define DESMUME_SPEED_X86_JIT 1
 #include "speed_ar_coalesce.h"
 #ifdef HAVE_LUA
 #include "lua-engine.h"
@@ -45,8 +51,8 @@ CHEATSEARCH *cheatSearch = NULL;
 
 static bool cheatsResetJit = false;
 
-#ifdef HAVE_JIT
-// A/B experiment: stock policy is the default. Enable only via launcher.
+#ifdef DESMUME_SPEED_X86_JIT
+// Optimizations and diagnostic counters are specific to the x86/x64 backend.
 static bool speedJitAROptimized()
 {
 	// Final universal x64 edition: optimized policy enabled without a launcher.
@@ -215,7 +221,7 @@ template <size_t LENGTH>
 bool CHEATS::DirectWrite(const int targetProc, const u32 targetAddress, u32 newValue)
 {
 	const bool originalReset = MMU_WriteFromExternal<u32, LENGTH>(targetProc, targetAddress, newValue);
-#ifdef HAVE_JIT
+#ifdef DESMUME_SPEED_X86_JIT
 	if (originalReset && CommonSettings.use_jit) {
 		const bool needsReset = !speedJitAROptimized() ||
 			arm_jit_speed_cheat_needs_reset(targetProc, targetAddress, (unsigned)LENGTH);
@@ -253,7 +259,7 @@ bool CHEATS::DirectWrite(const size_t newValueLength, const int targetProc, cons
 
 bool CHEATS::ARparser(const CHEATS_LIST &theList)
 {
-#if defined(HAVE_JIT) && defined(MAPPED_JIT_FUNCS) && !defined(TARGET_INTERFACE) && !defined(DEVELOPER)
+#if defined(DESMUME_SPEED_X86_JIT) && defined(MAPPED_JIT_FUNCS) && !defined(TARGET_INTERFACE) && !defined(DEVELOPER)
 	// Only recognize a complete, straight-line five-command pattern:
 	// RAM guard, default halfword write, KEYINPUT condition, same-address
 	// alternate halfword write, full terminator. All other codes go through
@@ -1316,12 +1322,15 @@ bool CHEATS::ResetJitIfNeeded()
 		if (CommonSettings.use_jit)
 		{
 			printf("Cheat code operation potentially not compatible with JIT operations. Resetting JIT...\n");
+#ifdef DESMUME_SPEED_X86_JIT
 			if (speedJitARLog()) {
 				const auto before = std::chrono::steady_clock::now();
 				arm_jit_reset(true, true);
 				speedARStats.resetMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - before).count();
 				++speedARStats.fullResets;
-			} else {
+			} else
+#endif
+			{
 				arm_jit_reset(true, true);
 			}
 		}
@@ -1329,7 +1338,9 @@ bool CHEATS::ResetJitIfNeeded()
 		cheatsResetJit = false;
 		didJitReset = true;
 	}
+#ifdef DESMUME_SPEED_X86_JIT
 	speedJitARReport();
+#endif
 #endif
 	
 	return didJitReset;
