@@ -16,7 +16,7 @@ If a build fails, keep the final-work-* folder and send Final-build.log or the e
 For a new attempt the script creates a fresh work folder; it refuses to overwrite a final installation or source archive.
 
 DAILY USE
-Open DeSmuME-Speed-v1.0-Zen4\DeSmuME-Speed.exe directly in Explorer.
+Open DeSmuME-Speed-v1.0-Zen4\desmume.exe directly in Explorer.
 No PowerShell launcher, environment variables, PGO, or AR diagnostic files needed.
 The Windows title/About version includes Speed v1.0; internal upstream numeric version stays 91400.
 The same ClangCL -O3 -march=znver4 -mtune=znver4 configuration and SSE2 source paths as Phase3B are used.
