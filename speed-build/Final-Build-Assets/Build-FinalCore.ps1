@@ -64,7 +64,7 @@ $tune = 'znver4'
 $dest = Join-Path $root 'bin'
 $obj = Join-Path $root 'obj'
 $log = Join-Path $root 'Final-build.log'
-$target = 'DeSmuME-Speed'
+$target = 'desmume'
 $exe = Join-Path $dest "$target.exe"
 if (Test-Path $exe) { throw "Build already exists: $exe. Preserve it or move its build directory aside before recompiling." }
 New-Item -ItemType Directory -Force $dest,$obj | Out-Null
