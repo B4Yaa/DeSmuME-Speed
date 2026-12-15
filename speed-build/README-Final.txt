@@ -9,5 +9,5 @@ This build targets generic x64 Windows CPUs; actual compatibility and speed need
 To recreate from upstream, install Git for Windows and VS2022 Build Tools with ClangCL, MSBuild LLVM support, C++ tools and Windows SDK. Extract the source archive, enter speed-build and run:
   powershell -NoProfile -ExecutionPolicy Bypass -File .\Build-Final.ps1 -UpstreamRepo https://github.com/TASEmulators/desmume.git -NoProfile
 Or reuse a local clone by supplying its path to -UpstreamRepo.
-Open DeSmuME-Speed.exe directly. Keep matching source and binary archives together when distributing.
+Open desmume.exe directly. Keep matching source and binary archives together when distributing.
 Use copies of saves for initial testing; verify both cheats, save/reload and FPS. No game ROM is included.

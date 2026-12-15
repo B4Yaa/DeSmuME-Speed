@@ -39,7 +39,7 @@ Git-Checked -C $repo apply --unidiff-zero $patch
 & (Join-Path $work 'Build-Phase2.ps1') -PrepareOnly
 & (Join-Path $work 'Build-FinalCore.ps1')
 $bin = Join-Path $work 'bin'
-$exe = Join-Path $bin 'DeSmuME-Speed.exe'
+$exe = Join-Path $bin 'desmume.exe'
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Final executable missing.' }
 # Archive the exact modified sources, with the complete clean-build recipe.
 # Only named files are staged; generated binaries, ROMs and user data are excluded.
@@ -68,7 +68,7 @@ New-Item -ItemType Directory -Path $portable | Out-Null
 Copy-Item -LiteralPath $exe,(Join-Path $bin 'lua51.dll') -Destination $portable
 Copy-Item -LiteralPath (Join-Path $root 'README-Final.txt') -Destination (Join-Path $portable 'README.txt')
 # Keep matching symbols outside the everyday folder for future diagnosis.
-$pdb = Join-Path $bin 'DeSmuME-Speed.pdb'
+$pdb = Join-Path $bin 'desmume.pdb'
 if (-not (Test-Path -LiteralPath $pdb)) { Write-Warning 'Matching PDB not found in output directory.' }
 # Copy upstream notices to the portable folder (the full source ZIP also retains them).
 foreach ($base in @($repo,(Join-Path $repo 'desmume'))) {
@@ -132,13 +132,13 @@ foreach ($key in $keys) {
 if ($NoProfile) { $migration.Add('Fresh profile; no user files migrated.') }
 $migration | Set-Content -Encoding UTF8 (Join-Path $portable 'Migration.txt')
 if (-not $NoProfile) { $migration | ForEach-Object { Write-Host $_ } }
-$hash = (Get-FileHash -LiteralPath (Join-Path $portable 'DeSmuME-Speed.exe') -Algorithm SHA256).Hash
+$hash = (Get-FileHash -LiteralPath (Join-Path $portable 'desmume.exe') -Algorithm SHA256).Hash
 $archiveHash = (Get-FileHash -LiteralPath $archiveTemp -Algorithm SHA256).Hash
 @("DeSmuME Speed v1.0 - Universal x64 Edition", "Upstream commit: $revision", "Source tree: $tree", "Compiler: ClangCL -O3 -march=x86-64 -mtune=generic; SSE2 paths; no PGO/LTCG", "EXE SHA256: $hash", "Source ZIP SHA256: $archiveHash") | Set-Content -Encoding UTF8 (Join-Path $portable 'Build-info.txt')
 # Publish without overwriting existing files or moving the original profile.
 Move-Item -LiteralPath $archiveTemp -Destination $sourceZip
 Move-Item -LiteralPath $portable -Destination $final
-Write-Host "`nFINAL READY: $final\DeSmuME-Speed.exe" -ForegroundColor Green
+Write-Host "`nFINAL READY: $final\desmume.exe" -ForegroundColor Green
 Write-Host "Source ZIP: $sourceZip"
 Write-Host "Build log and symbols: $work"
 Write-Host 'Check Migration.txt, open a COPY of the ROM/save, verify both cheats, save/reload and FPS before switching permanently.'
