@@ -97,12 +97,14 @@ jobs:
       
       - name: xcodebuild
         run: |
+          set -o pipefail
           cd desmume/src/frontend/cocoa/
           xcodebuild archive -project "DeSmuME (Latest).xcodeproj" -scheme "DeSmuME (macOS App; Universal -- Latest Xcode)" -destination "generic/platform=macOS" -archivePath "$(pwd)/desmume.xcarchive" | xcpretty -c
       
       - name: make zip
         run: |
           cd desmume/src/frontend/cocoa/desmume.xcarchive/Products/Applications/
+          test -d DeSmuME.app
           7z a DeSmuME.app.zip DeSmuME.app
 
       - name: Upload artifact
