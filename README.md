@@ -11,7 +11,9 @@ Get the latest portable builds from [GitHub Releases](https://github.com/B4Yaa/D
 | **Universal x64** | Most 64-bit Windows PCs (generic x86-64 / SSE2 baseline). |
 | **Zen 4** | AMD Zen 4 CPUs, such as the Ryzen 5 7600X. Other CPUs may lack required instructions; choose x64 if uncertain. |
 
-Extract the binary ZIP to its own directory, run `DeSmuME-Speed.exe` and open your own Nintendo DS ROM. No installer or PowerShell launcher is needed. The Microsoft Visual C++ x64 Redistributable may be required.
+Extract the binary ZIP to its own directory, run `desmume.exe` and open your own Nintendo DS ROM. No installer or PowerShell launcher is needed. The Microsoft Visual C++ x64 Redistributable may be required.
+
+The executable is named `desmume.exe` for Discord and Medal game detection; the application remains the unofficial DeSmuME Speed fork. Existing v1.0 users can close the emulator and rename `DeSmuME-Speed.exe` to `desmume.exe` in its own folder without recompiling. Do not overwrite another executable.
 
 For existing games, back up your saves first. Copy a matching `.dsv` into `Battery`, or import a copy of your `.sav` through File > Import Backup Memory. Configure your controls as desired.
 
